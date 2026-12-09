@@ -51,12 +51,16 @@ def analysis_to_record(label: str, res: VolatilitySwapAnalysis) -> dict:
         "k_vol_1st": res.order_1.strike,
         "k_vol_2nd": res.order_2.strike,
         "k_vol_3rd": res.order_3.strike,
+        "err_1st_signed": res.order_1.signed_error,
         "err_1st_abs": res.order_1.abs_error,
         "err_1st_rel": res.order_1.rel_error,
+        "err_2nd_signed": res.order_2.signed_error,
         "err_2nd_abs": res.order_2.abs_error,
         "err_2nd_rel": res.order_2.rel_error,
+        "err_3rd_signed": res.order_3.signed_error,
         "err_3rd_abs": res.order_3.abs_error,
         "err_3rd_rel": res.order_3.rel_error,
+        "paired_se_1st": res.order_1.paired_diff_se,
         "paired_se_2nd": res.order_2.paired_diff_se,
         "paired_se_3rd": res.order_3.paired_diff_se,
         "convexity_adj_mc": res.convexity_adj_mc,
@@ -173,6 +177,45 @@ def run_experiment_6_grid(
                 seed_offset += 1
                 res = run_pricing_pipeline(p, contract, c)
                 rows.append(analysis_to_record("exp6_grid", res))
+    return pd.DataFrame(rows)
+
+
+def run_convergence_study(
+    path_counts: Iterable[int] = (2_000, 5_000, 10_000, 25_000, 50_000, 100_000, 200_000, 300_000),
+    substeps_per_obs: int = 10,
+    seed: int = 42,
+) -> pd.DataFrame:
+    """Section 9 benchmark check: MC strike and CI convergence vs path count."""
+    base = default_base_params()
+    contract = default_base_contract()
+    rows = []
+    for idx, n_paths in enumerate(path_counts):
+        cfg = SimulationConfig(n_paths=n_paths, substeps_per_obs=substeps_per_obs, seed=seed + idx)
+        res = run_pricing_pipeline(base, contract, cfg)
+        rows.append(analysis_to_record("conv_paths", res))
+    return pd.DataFrame(rows)
+
+
+def run_timestep_sensitivity_study(
+    substeps_list: Iterable[int] = (1, 2, 5, 10, 20),
+    sigmas: Iterable[float] = (0.5, 1.5),
+    n_paths: int = 100_000,
+    seed: int = 42,
+) -> pd.DataFrame:
+    """Section 7 & 9 check: sensitivity to Euler step size dt in base and high-sigma regimes."""
+    base = default_base_params()
+    contract = default_base_contract()
+    rows = []
+    idx = 0
+    for sigma in sigmas:
+        p = HestonParams(kappa=base.kappa, theta=base.theta, sigma=sigma, rho=base.rho, v0=base.v0)
+        for substeps in substeps_list:
+            cfg = SimulationConfig(n_paths=n_paths, substeps_per_obs=substeps, seed=seed + idx)
+            idx += 1
+            res = run_pricing_pipeline(p, contract, cfg)
+            row = analysis_to_record(f"timestep_sigma_{sigma}", res)
+            row["substeps_per_obs"] = substeps
+            rows.append(row)
     return pd.DataFrame(rows)
 
 

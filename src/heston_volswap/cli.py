@@ -5,17 +5,29 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
+import pandas as pd
+
 from .closed_form import expected_squared_return_window, solve_a2_c2_ode, window_coefficients
 from .experiments import (
-    plot_error_vs_param,
+    run_convergence_study,
     run_experiment_1_vol_of_vol,
     run_experiment_2_maturity,
     run_experiment_3_mean_reversion,
     run_experiment_4_correlation,
     run_experiment_5_sampling_frequency,
     run_experiment_6_grid,
+    run_timestep_sensitivity_study,
 )
 from .params import SimulationConfig, default_base_contract, default_base_params
+from .plotting import (
+    plot_2d_accuracy_heatmaps,
+    plot_2nd_vs_3rd_correction,
+    plot_approx_vs_mc,
+    plot_convergence_and_timestep,
+    plot_error_vs_maturity,
+    plot_error_vs_sigma,
+    plot_sampling_frequency,
+)
 from .pricing import run_pricing_pipeline
 from .simulator import simulate_window_r2
 
@@ -71,7 +83,35 @@ def print_week1_and_pricing_report(n_paths: int = 300_000, substeps: int = 10, s
     print(f"Simulation runtime:   {res.sim_runtime_seconds:.2f}s (Taylor: {res.taylor_runtime_seconds:.4f}s)")
 
 
+def generate_all_figures(
+    df1: "pd.DataFrame",
+    df2: "pd.DataFrame",
+    df3: "pd.DataFrame",
+    df4: "pd.DataFrame",
+    df5: "pd.DataFrame",
+    df6: "pd.DataFrame",
+    df_conv: "pd.DataFrame",
+    df_ts: "pd.DataFrame",
+    fig_dir: Path,
+) -> None:
+    """Render all Section 8 publication-quality figures into `fig_dir`."""
+    fig_dir.mkdir(parents=True, exist_ok=True)
+    plot_approx_vs_mc(df1, df2, fig_dir / "fig1_approx_vs_mc.png")
+    plot_error_vs_sigma(df1, fig_dir / "fig2_error_vs_sigma.png")
+    plot_error_vs_maturity(df2, fig_dir / "fig3_error_vs_maturity.png")
+    plot_sampling_frequency(df5, fig_dir / "fig4_sampling_frequency.png")
+    plot_2nd_vs_3rd_correction(df3, df4, fig_dir / "fig5_2nd_vs_3rd_correction.png")
+    plot_2d_accuracy_heatmaps(
+        df6,
+        fig_dir / "fig6a_2d_error_heatmaps.png",
+        fig_dir / "fig6b_validity_map.png",
+    )
+    plot_convergence_and_timestep(df_conv, df_ts, fig_dir / "fig7_convergence_and_timestep.png")
+
+
 def main() -> None:
+    import pandas as pd
+
     parser = argparse.ArgumentParser(description="Heston Volatility Swap Convexity Study CLI")
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -80,11 +120,14 @@ def main() -> None:
     p_check.add_argument("--substeps", type=int, default=10)
     p_check.add_argument("--seed", type=int, default=42)
 
-    p_exp = sub.add_parser("experiments", help="Run Experiments 1-6 and export CSVs + plots")
+    p_exp = sub.add_parser("experiments", help="Run Experiments 1-6 + convergence checks and export CSVs + plots")
     p_exp.add_argument("--n-paths", type=int, default=100_000)
     p_exp.add_argument("--substeps", type=int, default=10)
     p_exp.add_argument("--seed", type=int, default=42)
     p_exp.add_argument("--out-dir", type=Path, default=Path("results"))
+
+    p_plot = sub.add_parser("replot", help="Re-render figures from existing CSVs in --out-dir")
+    p_plot.add_argument("--out-dir", type=Path, default=Path("results"))
 
     args = parser.parse_args()
     if args.command == "check":
@@ -99,16 +142,37 @@ def main() -> None:
         df4 = run_experiment_4_correlation(sim_config=cfg)
         df5 = run_experiment_5_sampling_frequency(sim_config=cfg)
         df6 = run_experiment_6_grid(sim_config=cfg)
+        df_conv = run_convergence_study(substeps_per_obs=args.substeps, seed=args.seed)
+        df_ts = run_timestep_sensitivity_study(n_paths=args.n_paths, seed=args.seed)
 
-        for name, df in [("exp1_sigma", df1), ("exp2_maturity", df2), ("exp3_kappa", df3),
-                         ("exp4_rho", df4), ("exp5_sampling", df5), ("exp6_grid", df6)]:
+        for name, df in [
+            ("exp1_sigma", df1),
+            ("exp2_maturity", df2),
+            ("exp3_kappa", df3),
+            ("exp4_rho", df4),
+            ("exp5_sampling", df5),
+            ("exp6_grid", df6),
+            ("conv_paths", df_conv),
+            ("timestep_sensitivity", df_ts),
+        ]:
             df.to_csv(out / f"{name}.csv", index=False)
 
-        plot_error_vs_param(df1, "sigma", "Vol-of-vol (sigma)", "Pricing Error vs sigma", out / "fig_exp1_sigma.png")
-        plot_error_vs_param(df2, "maturity", "Maturity T (years)", "Pricing Error vs Maturity", out / "fig_exp2_maturity.png")
-        plot_error_vs_param(df3, "kappa", "Mean reversion (kappa)", "Pricing Error vs kappa", out / "fig_exp3_kappa.png")
-        plot_error_vs_param(df4, "rho", "Correlation (rho)", "Pricing Error vs rho", out / "fig_exp4_rho.png")
-        print(f"Saved experiment CSVs and figures to {out.resolve()}")
+        generate_all_figures(df1, df2, df3, df4, df5, df6, df_conv, df_ts, out / "figures")
+        print(f"Saved experiment CSVs and 8 figures to {out.resolve()}")
+    elif args.command == "replot":
+        out = args.out_dir
+        generate_all_figures(
+            pd.read_csv(out / "exp1_sigma.csv"),
+            pd.read_csv(out / "exp2_maturity.csv"),
+            pd.read_csv(out / "exp3_kappa.csv"),
+            pd.read_csv(out / "exp4_rho.csv"),
+            pd.read_csv(out / "exp5_sampling.csv"),
+            pd.read_csv(out / "exp6_grid.csv"),
+            pd.read_csv(out / "conv_paths.csv"),
+            pd.read_csv(out / "timestep_sensitivity.csv"),
+            out / "figures",
+        )
+        print(f"Re-rendered 8 figures in {(out / 'figures').resolve()}")
 
 
 if __name__ == "__main__":
