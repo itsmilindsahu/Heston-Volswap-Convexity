@@ -17,10 +17,11 @@ A standalone Python framework for studying the accuracy and failure boundaries o
 - `src/heston_volswap/simulator.py`: Chunked Heston full-truncation Euler Monte Carlo simulator.
 - `src/heston_volswap/pricing.py`: Exact MC volatility swap benchmark (Pricing A), 1st/2nd/3rd-order Taylor expansions around $K_d$ (Pricing B), paired standard errors, CIR validation, and validity criteria.
 - `src/heston_volswap/experiments.py`: Experiments 1–6 ($\sigma$, $T$, $\kappa$, $\rho$, sampling frequency, and $\sigma \times T \times \kappa$ grid), path-count convergence study, and Euler time-step sensitivity study.
-- `src/heston_volswap/plotting.py`: Publication-quality figure suite (300 DPI PNGs) for all 7 deliverable figure groups plus the 2D validity boundary map.
+- `src/heston_volswap/plotting.py`: Publication-quality figure suite (300 DPI PNGs).
 - `src/heston_volswap/cli.py`: Command-line interface (`check`, `experiments`, `replot`).
 - `scripts/run_normal_test.py`: 300,000-path regression check and base-case benchmark.
 - `tests/`: Unit and integration tests (`pytest`).
+- `figures/`: Pre-generated figures from the experiment suite.
 
 ## Quick Start
 
@@ -43,7 +44,7 @@ $env:PYTHONPATH="src"
 ..\.venv\Scripts\python.exe scripts\run_normal_test.py
 ```
 
-Run the full experiment suite (CSVs + 8 figures in `results/figures/`):
+Run the full experiment suite (CSVs + figures in `results/`):
 
 ```powershell
 $env:PYTHONPATH="src"
@@ -57,13 +58,41 @@ $env:PYTHONPATH="src"
 ..\.venv\Scripts\python.exe -m heston_volswap.cli replot --out-dir results
 ```
 
-## Generated Figures (`results/figures/`)
+## Results & Figures
 
-- `fig1_approx_vs_mc.png`: Exact MC (with 95% CI ribbon) vs. 1st/2nd/3rd-order Taylor strikes across $\sigma$ and $T$.
-- `fig2_error_vs_sigma.png`: Signed pricing error (bps, with paired 95% CI bars) and relative error vs. $\sigma$, with Feller boundary ($\sigma_F$) and $\mathrm{RSD}(RV_d) = 0.30$ threshold.
-- `fig3_error_vs_maturity.png`: Relative/signed pricing error and $RV_d$ dispersion/skewness across maturities (`1M`–`2Y`).
-- `fig4_sampling_frequency.png`: Daily ($N=252$), Weekly ($N=52$), and Monthly ($N=12$) sampling comparison at $T=1\mathrm{Y}$.
-- `fig5_2nd_vs_3rd_correction.png`: 2nd-order vs. 3rd-order relative errors and convexity adjustment sizes across $\kappa$ and $\rho$.
-- `fig6a_2d_error_heatmaps.png`: 2D $(\sigma \times T)$ relative error heatmaps for 2nd- and 3rd-order approximations across $\kappa \in \{1, 3, 6\}$.
-- `fig6b_validity_map.png`: Empirical regime/validity decision map across $(\sigma, T, \kappa)$.
-- `fig7_convergence_and_timestep.png`: Monte Carlo path-count convergence (`2k`–`300k`) and Euler $\Delta t$ sensitivity ($1/252$ to $1/5040$) for $\sigma = 0.5$ and $\sigma = 1.5$.
+### 1. Approximation vs. Monte Carlo Pricing
+Exact MC (with 95% CI band) compared against 1st-, 2nd-, and 3rd-order Taylor strikes across vol-of-vol $\sigma$ and maturity $T$.
+
+![Approximation vs Monte Carlo Pricing](figures/fig1_approx_vs_mc.png)
+
+### 2. Pricing Error vs. Volatility of Volatility ($\sigma$)
+Signed pricing error in volatility bps (with paired 95% CI bars) and absolute relative error across $\sigma$, highlighting the Feller boundary ($\sigma_F = 0.49$) and $\mathrm{RSD}(RV_d) = 0.30$ threshold.
+
+![Pricing Error vs Vol-of-Vol](figures/fig2_error_vs_sigma.png)
+
+### 3. Pricing Error vs. Maturity ($T$)
+Relative and signed pricing errors alongside $\mathrm{RSD}(RV_d)$ and skewness across maturities from 1 month to 2 years.
+
+![Pricing Error vs Maturity](figures/fig3_error_vs_maturity.png)
+
+### 4. Discrete Sampling Frequency Comparison ($T = 1\mathrm{Y}$)
+Comparison across daily ($N=252$), weekly ($N=52$), and monthly ($N=12$) observation schedules.
+
+![Sampling Frequency Comparison](figures/fig4_sampling_frequency.png)
+
+### 5. Second-Order vs. Third-Order Correction Across $\kappa$ and $\rho$
+Relative pricing errors and convexity adjustment magnitudes (bps) across mean reversion $\kappa$ and correlation $\rho$.
+
+![Second-Order vs Third-Order Correction](figures/fig5_2nd_vs_3rd_correction.png)
+
+### 6. Two-Dimensional Accuracy Heatmaps & Empirical Validity Map
+2D $(\sigma \times T)$ relative error heatmaps for 2nd- and 3rd-order Taylor approximations and the resulting decision map across $\kappa \in \{1, 3, 6\}$.
+
+![2D Accuracy Heatmaps](figures/fig6a_2d_error_heatmaps.png)
+
+![Empirical Validity Map](figures/fig6b_validity_map.png)
+
+### 7. Monte Carlo Convergence & Time-Step Sensitivity
+Path-count convergence (`2k`–`300k` paths with 95% CI band) and Euler $\Delta t$ sensitivity ($1/252$ to $1/5040$) in both base ($\sigma=0.5$) and Feller-violating ($\sigma=1.5$) regimes.
+
+![Convergence and Time-Step Sensitivity](figures/fig7_convergence_and_timestep.png)
