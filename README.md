@@ -2,6 +2,112 @@
 
 A standalone Python framework for studying the accuracy and failure boundaries of Taylor-series convexity corrections for discretely sampled volatility swaps under the Heston stochastic volatility model.
 
+## Project Progress
+
+### 1. Initial Heston and variance-swap framework
+
+The project began with a standalone implementation of:
+
+- the CIR variance process and Heston parameter dataclasses;
+- full-truncation-Euler Heston simulation;
+- discrete and continuous variance-swap closed-form calculations;
+- exact Monte Carlo volatility-swap benchmarking;
+- the first- and second/third-order Taylor convexity corrections;
+- a contract convention using 252 annualised trading periods and
+  divide-by-\(N\) realised variance.
+
+### 2. Analytical validation and experiments
+
+The framework was expanded to validate simulated variance moments against
+analytical CIR moments and closed-form variance-swap results. The experiment
+suite added comparisons across:
+
+- volatility of volatility \(\sigma\);
+- maturity \(T\);
+- mean reversion \(\kappa\);
+- spot/variance correlation \(\rho\);
+- daily, weekly, and monthly sampling;
+- Monte Carlo path counts;
+- Euler time-step sensitivity.
+
+The existing plotting and CSV modules now preserve these reproducible studies
+in `results/` and `figures/`.
+
+### 3. Error-metric correction
+
+The signed approximation error was corrected to use truncation error rather
+than Monte Carlo benchmark noise:
+
+\[
+\text{signed error} = -\text{paired\_diff\_mean}.
+\]
+
+The paired difference is
+\(\sqrt{RV_d}-T_k(RV_d)\), so this metric measures the approximation's own
+truncation error while removing mean-RV simulation noise. Regression tests now
+check this convention explicitly.
+
+### 4. Lognormal and gamma moment approximations
+
+Two moment approximations were added to `heston_volswap.pricing`:
+
+\[
+K_{\text{lognormal}}
+=\sqrt{m}(1+x)^{-1/8},
+\qquad x=\frac{v}{m^2},
+\]
+
+\[
+K_{\text{gamma}}
+=\sqrt{m}\frac{\Gamma(a+1/2)}
+{\Gamma(a)\sqrt{a}},
+\qquad a=\frac{1}{x}.
+\]
+
+The gamma implementation uses `gammaln` for numerical stability.
+
+### 5. Real NSE Nifty and India VIX pilot
+
+A real-data pilot was added in `scripts/nse_pilot.py`. It:
+
+- reads only actual aligned Nifty 50 close and India VIX CSV files;
+- reports the overlap range, row counts, dropped rows, and date gaps;
+- performs a rough VIX²/Heston stand-in calibration;
+- computes 95% moving-block-bootstrap parameter intervals;
+- compares 2nd-order, 3rd-order, lognormal, and gamma approximations;
+- runs 200k-path Monte Carlo tests for 1, 3, 6, and 12 months;
+- evaluates low/high variance, sigma, kappa, and v0 scenarios;
+- checks Euler time-step sensitivity;
+- computes model-free 21-day realised-variance moments and bootstrap intervals;
+- separates the VIX-versus-future-realised-volatility plot from
+  approximation-error analysis.
+
+The pilot uses real data covering 2008-03-03 to 2026-12-01. It is not an
+option calibration: VIX is used as a time-series proxy, and variance-risk-premium
+effects are not modelled.
+
+### 6. Results to date
+
+At the latest fitted variance state, with 200k Monte Carlo paths and 10
+substeps per day, the lognormal approximation had the lowest central error:
+
+| Maturity | 2nd order | 3rd order | Lognormal | Gamma |
+|---|---:|---:|---:|---:|
+| 1 month | -85 bp | +439 bp | **+33 bp** | -46 bp |
+| 3 months | -101 bp | +460 bp | **+21 bp** | -63 bp |
+| 6 months | -73 bp | +289 bp | **+9.5 bp** | -51 bp |
+| 12 months | -36 bp | +113 bp | **+2.9 bp** | -28 bp |
+
+Signed error is approximation minus an estimate of truncation-free error in
+the paired metric; positive values are overestimates.
+
+In 217 model-free 21-day Nifty windows, the sample mean of
+\(\sqrt{RV}\) was 16.886%. Lognormal was closest at 16.428%, followed by
+gamma at 13.810%, 2nd order at 10.838%, and 3rd order at 62.179%. The
+third-order result is not reliable for the wide 21-day return-variance
+distribution. Time-step sensitivity was 0.5–2.0 bp between 5 and 10 substeps
+per day.
+
 ## Contract Convention
 
 - Zero interest rates and dividends ($r = q = 0$).
@@ -20,6 +126,8 @@ A standalone Python framework for studying the accuracy and failure boundaries o
 - `src/heston_volswap/plotting.py`: Publication-quality figure suite (300 DPI PNGs).
 - `src/heston_volswap/cli.py`: Command-line interface (`check`, `experiments`, `replot`).
 - `scripts/run_normal_test.py`: 300,000-path regression check and base-case benchmark.
+- `scripts/nse_pilot.py`: Real Nifty 50/India VIX calibration and approximation pilot.
+- `docs/nse_pilot.md`: Detailed NSE pilot methodology and findings.
 - `tests/`: Unit and integration tests (`pytest`).
 - `figures/`: Pre-generated figures from the experiment suite.
 
