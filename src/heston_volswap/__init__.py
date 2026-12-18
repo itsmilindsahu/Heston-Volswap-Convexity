@@ -27,6 +27,8 @@ from .pricing import (
     TaylorApproximationResult,
     VolatilitySwapAnalysis,
     analyze_volatility_swap,
+    gamma_approximation,
+    lognormal_approximation,
     run_pricing_pipeline,
 )
 from .simulator import (
@@ -40,6 +42,8 @@ __all__ = [
     "CIRValidationSummary",
     "ContractSpec",
     "HestonParams",
+    "gamma_approximation",
+    "lognormal_approximation",
     "RealisedVarianceMoments",
     "SimulationConfig",
     "SimulationOutput",

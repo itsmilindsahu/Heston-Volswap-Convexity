@@ -7,6 +7,7 @@ import time
 from dataclasses import dataclass
 
 import numpy as np
+from scipy.special import gammaln
 
 from .cir import cir_mean, cir_variance, continuous_variance_swap_strike
 from .closed_form import discrete_variance_swap_strike
@@ -86,6 +87,30 @@ class VolatilitySwapAnalysis:
     taylor_runtime_seconds: float
 
 
+def lognormal_approximation(m: float, v: float) -> float:
+    """Lognormal moment approximation for E[sqrt(RV)]."""
+    if m <= 0.0:
+        raise ValueError("m must be positive")
+    x = v / (m * m)
+    return math.sqrt(m) * (1.0 + x) ** (-0.125)
+
+
+def gamma_approximation(m: float, v: float) -> float:
+    """Gamma moment approximation for E[sqrt(RV)], using gammaln for stability."""
+    if m <= 0.0:
+        raise ValueError("m must be positive")
+    if v <= 0.0:
+        return math.sqrt(m)
+    x = v / (m * m)
+    a = 1.0 / x
+    log_ratio = (
+        gammaln(a + 0.5)
+        - gammaln(a)
+        - 0.5 * math.log(a)
+    )
+    return math.sqrt(m) * math.exp(float(log_ratio))
+
+
 def compute_rv_moments(
     rv_d: np.ndarray,
     analytic_kd: float,
@@ -137,7 +162,8 @@ def _taylor_result(
     margin = 1.959963984540054 * paired_se
     ci = (paired_mean - margin, paired_mean + margin)
 
-    signed_err = approx_strike - mc_strike
+    # Signed truncation error; paired_diff_mean already removes MC mean-RV noise.
+    signed_err = -paired_mean
     abs_err = abs(signed_err)
     rel_err = abs_err / mc_strike if mc_strike > 0.0 else float("inf")
     resolved = abs(paired_mean) > margin

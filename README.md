@@ -58,6 +58,45 @@ $env:PYTHONPATH="src"
 ..\.venv\Scripts\python.exe -m heston_volswap.cli replot --out-dir results
 ```
 
+## NSE real-data pilot
+
+Run the one-script NSE comparison from the repository root:
+
+```powershell
+..\.venv\Scripts\python.exe scripts\nse_pilot.py --n-bootstrap 400
+```
+
+The script requires real files at `data/nse/nifty50_daily.csv` and
+`data/nse/vix_daily.csv`. It stops if either is missing or unreadable.
+Results and plots are written to `results/nse/`; summary: [docs/nse_pilot.md](docs/nse_pilot.md).
+
+### NSE findings
+
+The aligned Nifty 50 and India VIX sample contains 4,576 trading-day rows from
+2008-03-03 to 2026-12-01. The rough Heston stand-in calibration gave
+\(\kappa=7.803\), \(\theta=0.046740\), \(\sigma=1.3852\), and
+\(\rho=-0.00707\). Variance-state flooring was needed for 130 observations
+(2.84%). These are time-series estimates, not option-calibrated risk-neutral
+parameters.
+
+Using 200k Monte Carlo paths and 10 substeps per day, the lognormal moment
+approximation won at the latest fitted variance state. Its signed errors were
++33, +21, +9.5, and +2.9 vol bp at 1, 3, 6, and 12 months. Gamma was usually
+second; 2nd order underestimated more strongly, while 3rd order was unstable
+and overestimated by hundreds of bp in the wide distributions.
+
+For 217 non-overlapping 21-day Nifty realised-variance windows, sample
+\(\mathbb{E}[\sqrt{RV}]\) was 16.886%. The lognormal result was closest at
+16.428%, followed by gamma at 13.810%, 2nd order at 10.838%, and 3rd order at
+62.179%. The VIX-versus-later-realised-volatility chart is interpreted as
+variance risk premium plus forecast error, not approximation error.
+
+![NSE Monte Carlo approximation errors](results/nse/nse_mc_errors.png)
+
+![India VIX versus subsequent realised volatility](results/nse/nse_vix_vs_realised.png)
+
+![NSE Heston time-step sensitivity](results/nse/nse_timestep_sensitivity.png)
+
 ## Results & Figures
 
 ### 1. Approximation vs. Monte Carlo Pricing

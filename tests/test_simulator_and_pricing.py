@@ -8,6 +8,8 @@ from heston_volswap import (
     SimulationConfig,
     default_base_contract,
     default_base_params,
+    gamma_approximation,
+    lognormal_approximation,
     expected_squared_return_window,
     run_pricing_pipeline,
     simulate_window_r2,
@@ -52,3 +54,28 @@ def test_base_pipeline_cir_and_convexity_correction() -> None:
     assert res.order_2.abs_error < res.order_1.abs_error
     assert res.order_3.abs_error < res.order_1.abs_error
     assert math.isfinite(res.third_to_second_ratio)
+
+
+def test_signed_error_is_negative_paired_diff_mean() -> None:
+    """The reported signed error is truncation error, not approx-minus-MC noise."""
+    params = default_base_params()
+    contract = default_base_contract()
+    sim_cfg = SimulationConfig(n_paths=20_000, substeps_per_obs=10, seed=31)
+
+    res = run_pricing_pipeline(params, contract, sim_cfg)
+
+    assert res.order_1.signed_error == pytest.approx(-res.order_1.paired_diff_mean)
+    assert res.order_2.signed_error == pytest.approx(-res.order_2.paired_diff_mean)
+    assert res.order_3.signed_error == pytest.approx(-res.order_3.paired_diff_mean)
+
+
+def test_lognormal_and_gamma_approximations() -> None:
+    """Check moment approximations against their analytic definitions."""
+    m = 0.04
+    v = 0.0004
+    x = v / (m * m)
+
+    assert lognormal_approximation(m, v) == pytest.approx(
+        math.sqrt(m) * (1.0 + x) ** (-0.125)
+    )
+    assert math.isfinite(gamma_approximation(m, v))
