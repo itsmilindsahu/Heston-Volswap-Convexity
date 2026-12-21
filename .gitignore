@@ -10,6 +10,9 @@ dist/
 htmlcov/
 .venv/
 venv/
-results/
+results/*
+!results/nse/
+results/nse/*
+!results/nse/nse_option_*
 .DS_Store
 Thumbs.db

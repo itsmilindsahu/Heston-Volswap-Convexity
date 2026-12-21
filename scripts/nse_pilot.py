@@ -69,79 +69,68 @@ def align_data(nifty: pd.DataFrame, vix: pd.DataFrame) -> tuple[pd.DataFrame, di
     return merged, report
 
 
+def transition_rows(frame: pd.DataFrame) -> np.ndarray:
+    """One row per observed transition: (VIX^2 now, VIX^2 next, Nifty log return).
+
+    Rows are built from the real, ordered series. The bootstrap resamples these
+    rows, so block joins never create artificial price or variance jumps.
+    """
+    y2 = (frame["vix_close"].to_numpy(dtype=float) / 100.0) ** 2
+    ret = np.diff(np.log(frame["nifty_close"].to_numpy(dtype=float)))
+    return np.column_stack((y2[:-1], y2[1:], ret))
+
+
+def calibrate_rows(rows: np.ndarray) -> tuple[dict, np.ndarray, np.ndarray]:
+    """Rough calibration, shared by the point estimate and the bootstrap."""
+    y2_now, y2_next, ret = rows.T
+    phi = float(np.clip(np.polyfit(y2_now, y2_next, 1)[0], 1e-6, 0.999999))
+    kappa = -math.log(phi) * TRADING_DAYS
+    theta = float(np.mean(y2_now))
+    b = (1.0 - math.exp(-kappa * TAU)) / (kappa * TAU)
+    a = theta * (1.0 - b)
+    v_now = np.maximum((y2_now - a) / b, 0.0)
+    v_next = np.maximum((y2_next - a) / b, 0.0)
+    residual = v_next - np.polyval(np.polyfit(v_now, v_next, 1), v_now)
+    sigma = math.sqrt(float(np.var(residual, ddof=1)) / (float(np.mean(v_now)) * DT))
+
+    # Floored states (v = 0) cannot be standardised, so leave them out of rho.
+    ok = v_now > 0.0
+    standardized = residual[ok] / np.sqrt(v_now[ok] * DT)
+    rho = float(np.clip(np.corrcoef(ret[ok], standardized)[0, 1], -0.999, 0.999))
+
+    params = {"kappa": kappa, "theta": theta, "sigma": sigma, "rho": rho,
+              "v0": float(v_next[-1]), "b": b, "a": a, "phi": phi}
+    return params, np.append(v_now, v_next[-1]), residual
+
+
 def calibrate(frame: pd.DataFrame) -> tuple[dict, np.ndarray, np.ndarray]:
-    y = frame["vix_close"].to_numpy(dtype=float) / 100.0
-    y2 = y * y
-    phi = np.polyfit(y2[:-1], y2[1:], 1)[0]
-    phi = float(np.clip(phi, 1e-6, 0.999999))
-    kappa = -math.log(phi) * TRADING_DAYS
-    theta = float(np.mean(y2))
-    b = (1.0 - math.exp(-kappa * TAU)) / (kappa * TAU)
-    a = theta * (1.0 - b)
-    vt = np.maximum((y2 - a) / b, 0.0)
-    floor_count = int(np.sum((y2 - a) / b < 0.0))
-
-    phi_v = np.polyfit(vt[:-1], vt[1:], 1)[0]
-    residual = vt[1:] - (np.polyval(np.polyfit(vt[:-1], vt[1:], 1), vt[:-1]))
-    residual_var = float(np.var(residual, ddof=1))
-    sigma = math.sqrt(max(residual_var, 0.0) / (float(np.mean(vt)) * DT))
-
-    nifty_ret = np.diff(np.log(frame["nifty_close"].to_numpy(dtype=float)))
-    if len(nifty_ret) != len(residual):
-        raise RuntimeError("Nifty and variance residual lengths did not align")
-    standardized = residual / np.sqrt(np.maximum(vt[:-1], 1e-12) * DT)
-    rho = float(np.corrcoef(nifty_ret, standardized)[0, 1])
-    rho = float(np.clip(rho, -0.999, 0.999))
-
-    params = {
-        "kappa": kappa, "theta": theta, "sigma": sigma, "rho": rho,
-        "v0": float(vt[-1]), "b": b, "a": a, "phi": phi,
-        "floor_count": floor_count, "floor_fraction": floor_count / len(vt),
-    }
+    params, vt, residual = calibrate_rows(transition_rows(frame))
+    floor_count = int(np.sum(vt <= 0.0))
+    params.update(floor_count=floor_count, floor_fraction=floor_count / len(vt))
     return params, vt, residual
-
-
-def calibrate_from_arrays(dates: pd.Series, nifty: np.ndarray, vix: np.ndarray,
-                          residual_floor: bool = False) -> dict:
-    y = vix / 100.0
-    y2 = y * y
-    phi = float(np.clip(np.polyfit(y2[:-1], y2[1:], 1)[0], 1e-6, 0.999999))
-    kappa = -math.log(phi) * TRADING_DAYS
-    theta = float(np.mean(y2))
-    b = (1.0 - math.exp(-kappa * TAU)) / (kappa * TAU)
-    a = theta * (1.0 - b)
-    vt = (y2 - a) / b
-    vt = np.maximum(vt, 0.0)
-    coef = np.polyfit(vt[:-1], vt[1:], 1)
-    residual = vt[1:] - np.polyval(coef, vt[:-1])
-    sigma = math.sqrt(max(float(np.var(residual, ddof=1)), 0.0) /
-                      (float(np.mean(vt)) * DT))
-    nifty_ret = np.diff(np.log(nifty))
-    standardized = residual / np.sqrt(np.maximum(vt[:-1], 1e-12) * DT)
-    rho = float(np.clip(np.corrcoef(nifty_ret, standardized)[0, 1], -0.999, 0.999))
-    return {"kappa": kappa, "theta": theta, "sigma": sigma, "rho": rho,
-            "v0": float(vt[-1]), "b": b, "a": a}
 
 
 def moving_block_bootstrap(frame: pd.DataFrame, n_boot: int = 400, block: int = 21,
                            seed: int = 2026) -> pd.DataFrame:
     rng = np.random.default_rng(seed)
-    n = len(frame)
-    rows = []
+    data = transition_rows(frame)
+    n = len(data)
+    n_blocks = math.ceil(n / block)
+    out = []
     for _ in range(n_boot):
-        indices = []
-        while len(indices) < n:
-            start = rng.integers(0, n)
-            indices.extend(range(start, min(start + block, n)))
-        idx = np.asarray(indices[:n])
-        sample = frame.iloc[idx].reset_index(drop=True)
-        try:
-            p = calibrate_from_arrays(sample["date"], sample["nifty_close"].to_numpy(),
-                                      sample["vix_close"].to_numpy())
-            rows.append({k: p[k] for k in ("kappa", "theta", "sigma", "rho")})
-        except (ValueError, np.linalg.LinAlgError, FloatingPointError):
-            continue
-    return pd.DataFrame(rows)
+        starts = rng.integers(0, n - block + 1, size=n_blocks)
+        idx = (starts[:, None] + np.arange(block)).ravel()[:n]
+        p = calibrate_rows(data[idx])[0]
+        out.append({k: p[k] for k in ("kappa", "theta", "sigma", "rho")})
+    return pd.DataFrame(out)
+
+
+def antithetic_se(x: np.ndarray, chunk_size: int) -> float:
+    """Standard error using antithetic pair averages as the independent units."""
+    chunks = x.reshape(-1, chunk_size)
+    half = chunk_size // 2
+    pairs = 0.5 * (chunks[:, :half] + chunks[:, half:])
+    return float(np.std(pairs, ddof=1) / math.sqrt(pairs.size))
 
 
 def central_moment_strikes(rv: np.ndarray) -> dict:
@@ -159,7 +148,8 @@ def central_moment_strikes(rv: np.ndarray) -> dict:
 
 
 def run_mc_comparison(params: dict, base_frame: pd.DataFrame,
-                      bootstrap: pd.DataFrame, root: Path) -> pd.DataFrame:
+                      bootstrap: pd.DataFrame, root: Path,
+                      months_list: tuple = (1, 3, 6, 12)) -> pd.DataFrame:
     vt = (base_frame["vix_close"].to_numpy(dtype=float) / 100.0) ** 2
     # Reconstruct v_t consistently with the calibration for the percentile points.
     theta, kappa = params["theta"], params["kappa"]
@@ -179,26 +169,25 @@ def run_mc_comparison(params: dict, base_frame: pd.DataFrame,
     ]
 
     rows = []
-    for months in (1, 3, 6, 12):
+    for months in months_list:
         maturity = months / 12.0
         n_obs = round(maturity * TRADING_DAYS)
-        for scenario, v0, sigma, kappa in scenarios:
+        for i, (scenario, v0, sigma, kappa) in enumerate(scenarios):
             p = HestonParams(kappa=kappa, theta=theta, sigma=sigma,
                              rho=params["rho"], v0=v0)
             contract = ContractSpec(maturity=n_obs / TRADING_DAYS, n_obs=n_obs)
             sim = simulate_realised_variance(
                 p, contract,
                 SimulationConfig(n_paths=200_000, substeps_per_obs=10,
-                                 seed=4000 + months * 100 + len(rows),
+                                 seed=4000 + months * 100 + i,
                                  chunk_size=20_000, antithetic=True),
             )
             strikes = central_moment_strikes(sim.rv_d)
-            mc_se = float(np.std(np.sqrt(sim.rv_d), ddof=1) /
-                          math.sqrt(len(sim.rv_d)))
+            mc_se = antithetic_se(np.sqrt(sim.rv_d), 20_000)
             for name in ("2nd", "3rd", "lognormal", "gamma"):
                 diff = np.sqrt(sim.rv_d) - strikes[name]
                 paired_mean = float(np.mean(diff))
-                paired_se = float(np.std(diff, ddof=1) / math.sqrt(len(diff)))
+                paired_se = antithetic_se(diff, 20_000)
                 rows.append({
                     "months": months, "scenario": scenario, "v0": v0,
                     "kappa": kappa, "theta": theta, "sigma": sigma, "rho": params["rho"],
@@ -213,13 +202,14 @@ def run_mc_comparison(params: dict, base_frame: pd.DataFrame,
                 })
 
     # Step-size sensitivity at the latest-v0 calibrated central case.
-    for months in (1, 3, 6, 12):
+    for months in months_list:
         maturity = months / 12.0
         n_obs = round(maturity * TRADING_DAYS)
         p = HestonParams(kappa=params["kappa"], theta=theta, sigma=params["sigma"],
                          rho=params["rho"], v0=float(vt[-1]))
         contract = ContractSpec(maturity=n_obs / TRADING_DAYS, n_obs=n_obs)
         sensitivity = {}
+        ses = {}
         for substeps in (5, 10):
             sim = simulate_realised_variance(
                 p, contract,
@@ -228,6 +218,8 @@ def run_mc_comparison(params: dict, base_frame: pd.DataFrame,
                                  chunk_size=20_000, antithetic=True),
             )
             sensitivity[substeps] = central_moment_strikes(sim.rv_d)["mc"]
+            ses[substeps] = antithetic_se(np.sqrt(sim.rv_d), 20_000)
+        diff_se = math.hypot(ses[5], ses[10])  # independent seeds
         rows.append({
             "months": months, "scenario": "timestep_sensitivity",
             "v0": float(vt[-1]), "kappa": params["kappa"], "theta": theta,
@@ -237,7 +229,7 @@ def run_mc_comparison(params: dict, base_frame: pd.DataFrame,
             "mc_se": 0.0, "approx_strike": sensitivity[10],
             "error_vol": sensitivity[5] - sensitivity[10],
             "error_bp": (sensitivity[5] - sensitivity[10]) * 10000.0,
-            "paired_se": 0.0, "error_se_bp": 0.0,
+            "paired_se": diff_se, "error_se_bp": diff_se * 10000.0,
         })
 
     df = pd.DataFrame(rows)
